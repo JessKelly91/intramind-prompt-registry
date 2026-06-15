@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IntraMind Prompt Registry</title>
+  <style>
+    :root { color-scheme: light dark; font-family: Inter, system-ui, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; }
+    main { max-width: 1180px; margin: 0 auto; padding: 32px; }
+    header { display: flex; gap: 16px; justify-content: space-between; align-items: end; }
+    h1 { margin: 0; font-size: 30px; }
+    input, button, select { border: 1px solid #334155; border-radius: 8px; padding: 9px 11px; }
+    input, select { background: #020617; color: #e2e8f0; }
+    button { background: #2563eb; color: white; cursor: pointer; }
+    button.secondary { background: #334155; }
+    section { margin-top: 24px; background: #111827; border: 1px solid #334155; border-radius: 14px; padding: 18px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px; border-bottom: 1px solid #263244; text-align: left; vertical-align: top; }
+    tr:hover { background: #1f2937; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .label { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 8px; border-radius: 999px; background: #1d4ed8; }
+    pre { white-space: pre-wrap; background: #020617; border: 1px solid #334155; border-radius: 10px; padding: 12px; overflow-x: auto; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .muted { color: #94a3b8; }
+    .danger { color: #fca5a5; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } header { align-items: start; flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>IntraMind Prompt Registry</h1>
+        <p class="muted">Versioned prompts, labels, evals, promotion, and rollback.</p>
+      </div>
+      <div class="toolbar">
+        <input id="apiKey" type="password" placeholder="X-API-Key">
+        <button id="seedButton" class="secondary">Seed</button>
+        <button id="refreshButton">Refresh</button>
+      </div>
+    </header>
+
+    <section>
+      <h2>Prompts</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Labels</th><th>Created</th></tr></thead>
+        <tbody id="promptRows"></tbody>
+      </table>
+    </section>
+
+    <section id="detail" hidden>
+      <h2 id="detailTitle"></h2>
+      <div class="grid">
+        <div>
+          <h3>Versions</h3>
+          <div id="versionList"></div>
+        </div>
+        <div>
+          <h3>Template</h3>
+          <pre id="templateView"></pre>
+          <h3>Eval Scores</h3>
+          <pre id="evalView"></pre>
+        </div>
+      </div>
+    </section>
+
+    <p id="status" class="muted"></p>
+  </main>
+
+  <script>
+    const state = { prompts: [], selectedPrompt: null, history: null };
+    const apiKeyInput = document.getElementById("apiKey");
+    const statusEl = document.getElementById("status");
+
+    function headers() {
+      return { "Content-Type": "application/json", "X-API-Key": apiKeyInput.value };
+    }
+
+    function setStatus(message, danger = false) {
+      statusEl.textContent = message;
+      statusEl.className = danger ? "danger" : "muted";
+    }
+
+    async function request(path, options = {}) {
+      const response = await fetch(path, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
+      if (!response.ok) {
+        throw new Error(`${response.status} ${await response.text()}`);
+      }
+      return response.json();
+    }
+
+    function renderPrompts() {
+      const rows = document.getElementById("promptRows");
+      rows.innerHTML = "";
+      for (const prompt of state.prompts) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><button class="secondary" data-id="${prompt.id}">${prompt.id}</button></td>
+          <td>${Object.entries(prompt.labels || {}).map(([k, v]) => `<span class="label">${k}: v${v}</span>`).join("")}</td>
+          <td>${new Date(prompt.created_at).toLocaleString()}</td>
+        `;
+        rows.appendChild(tr);
+      }
+      rows.querySelectorAll("button[data-id]").forEach((button) => {
+        button.addEventListener("click", () => loadHistory(button.dataset.id));
+      });
+    }
+
+    function renderHistory() {
+      const history = state.history;
+      document.getElementById("detail").hidden = false;
+      document.getElementById("detailTitle").textContent = history.prompt.id;
+      const versionList = document.getElementById("versionList");
+      versionList.innerHTML = "";
+      for (const version of history.versions) {
+        const div = document.createElement("div");
+        div.innerHTML = `
+          <p><strong>v${version.version}</strong> ${version.content_hash} <span class="muted">${version.source}</span></p>
+          <p class="muted">${version.message || ""}</p>
+          <div class="toolbar">
+            <button class="secondary" data-show="${version.version}">Show</button>
+            <button data-label="candidate" data-version="${version.version}">Set Candidate</button>
+            <button data-label="production" data-version="${version.version}">Promote/Rollback</button>
+          </div>
+        `;
+        versionList.appendChild(div);
+      }
+      versionList.querySelectorAll("button[data-show]").forEach((button) => {
+        button.addEventListener("click", () => showVersion(Number(button.dataset.show)));
+      });
+      versionList.querySelectorAll("button[data-label]").forEach((button) => {
+        button.addEventListener("click", () => setLabel(button.dataset.label, Number(button.dataset.version)));
+      });
+      if (history.versions.length) showVersion(history.versions[0].version);
+    }
+
+    function showVersion(versionNumber) {
+      const version = state.history.versions.find((entry) => entry.version === versionNumber);
+      document.getElementById("templateView").textContent = version ? version.template : "";
+      document.getElementById("evalView").textContent = JSON.stringify(state.history.evals[versionNumber] || [], null, 2);
+    }
+
+    async function refresh() {
+      try {
+        state.prompts = await request("/api/v1/prompts");
+        renderPrompts();
+        setStatus(`Loaded ${state.prompts.length} prompts.`);
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    }
+
+    async function loadHistory(promptId) {
+      try {
+        state.selectedPrompt = promptId;
+        state.history = await request(`/api/v1/prompts/${promptId}/history`);
+        renderHistory();
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    }
+
+    async function setLabel(label, version) {
+      try {
+        await request(`/api/v1/prompts/${state.selectedPrompt}/labels/${label}`, {
+          method: "PUT",
+          body: JSON.stringify({ version, actor: "prompt-registry-ui", reason: `UI set ${label}` }),
+        });
+        await refresh();
+        await loadHistory(state.selectedPrompt);
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    }
+
+    document.getElementById("seedButton").addEventListener("click", async () => {
+      try {
+        const result = await request("/api/v1/admin/seed", { method: "POST" });
+        setStatus(`Seeded ${result.seeded} prompts; created ${result.created_versions} versions.`);
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    });
+    document.getElementById("refreshButton").addEventListener("click", refresh);
+  </script>
+</body>
+</html>

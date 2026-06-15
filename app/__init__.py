@@ -1,0 +1,1 @@
+"""Prompt Registry service package."""
