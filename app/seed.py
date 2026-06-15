@@ -17,7 +17,7 @@ def _ai_agent_src_path() -> Path:
     configured = Path(get_settings().ai_agent_src_path)
     if configured.is_absolute():
         return configured
-    return (Path(__file__).resolve().parents[2] / configured).resolve()
+    return (Path(__file__).resolve().parents[1] / configured).resolve()
 
 
 def _load_code_registry():
