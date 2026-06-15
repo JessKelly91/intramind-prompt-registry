@@ -1,6 +1,7 @@
 .env
 __pycache__/
 .pytest_cache/
+pytest-cache-files-*/
 .coverage
 htmlcov/
 .pytest_prompt_registry.db
